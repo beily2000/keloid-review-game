@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>转化阶梯远征 · 打卡器</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; background:var(--bg); color:var(--text); }
+  .app { max-width: 860px; margin: 0 auto; padding: 20px 14px 60px; }
+  header { text-align:center; margin-bottom: 16px; }
+  h1 { margin:0 0 6px; font-size: 24px; }
+  header p { margin:0; color:var(--muted); font-size: 13px; }
+  section { background:var(--card); border-radius:14px; padding:14px; margin:12px 0; box-shadow:0 6px 18px rgba(0,0,0,.25); }
+  h2 { font-size:16px; margin:0 0 10px; color:var(--accent); }
+  .stats { display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; }
+  .stat { background:#0b1220; border-radius:10px; padding:10px; text-align:center; }
+  .stat b { display:block; font-size:18px; color:var(--ok); }
+  .stat span { font-size:12px; color:var(--muted); }
+  .card-box { text-align:center; }
+  #cardDisplay { min-height:92px; display:flex; flex-direction:column; justify-content:center; align-items:center; background:#0b1220; border-radius:12px; padding:12px; margin-bottom:10px; }
+  #cardDisplay .name { font-size:20px; font-weight:700; color:var(--warn); }
+  #cardDisplay .desc { margin-top:6px; color:var(--muted); font-size:14px; }
+  button { border:0; border-radius:10px; padding:10px 14px; font-size:14px; font-weight:600; cursor:pointer; margin:4px; background:var(--accent); color:#082f49; }
+  button.secondary { background:#334155; color:var(--text); }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .levels .level { display:flex; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid #334155; font-size:13px; }
+  .levels .level:last-child { border-bottom:0; }
+  .levels .done { color:var(--ok); font-weight:700; }
+  .calendar { display:grid; grid-template-columns: repeat(7, 1fr); gap:6px; }
+  .day { background:#0b1220; border-radius:8px; padding:8px 2px; text-align:center; font-size:11px; color:var(--muted); }
+  .day.done { background:#14532d; color:#bbf7d0; font-weight:700; }
+  .history-item { font-size:13px; padding:7px 0; border-bottom:1px solid #334155; display:flex; justify-content:space-between; gap:8px; }
+  .history-item:last-child { border-bottom:0; }
+  .tools { display:flex; flex-wrap:wrap; justify-content:center; }
+  .hint { color:var(--muted); font-size:12px; text-align:center; margin-top:8px; }
+  @media (max-width: 520px) { .stats { grid-template-columns: repeat(2,1fr); } h1{font-size:20px;} }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>转化阶梯远征</h1>
+    <p>只奖励可控动作，不奖励投稿结果</p>
+  </header>
+
+  <section>
+    <div class="stats" id="stats"></div>
+  </section>
+
+  <section class="card-box">
+    <h2>今日副本</h2>
+    <div id="cardDisplay">点击抽卡，开始今日任务</div>
+    <button id="drawBtn">抽卡</button>
+    <button id="doneBtn" disabled>完成打卡</button>
+    <div class="hint">抽到卡后，只做卡上那一件事；完成后盖章记 XP。</div>
+  </section>
+
+  <section class="levels">
+    <h2>关卡进度</h2>
+    <div id="levels"></div>
+  </section>
+
+  <section>
+    <h2>最近14天盖章</h2>
+    <div class="calendar" id="calendar"></div>
+  </section>
+
+  <section>
+    <h2>最近记录</h2>
+    <div id="history"></div>
+  </section>
+
+  <section class="tools">
+    <button id="exportBtn" class="secondary">导出存档</button>
+    <button id="importBtn" class="secondary">导入存档</button>
+    <input type="file" id="fileInput" accept=".json" hidden>
+    <button id="finishBtn" class="secondary">我已投出（通关）</button>
+    <button id="resetBtn" class="secondary">重置</button>
+  </section>
+</div>
+
+<script>
+const KEY = 'keloid_review_game_v1';
+
+const CARDS = [
+  { name:'矿工卡', desc:'证据表填3行', xp:30, type:'矿工' },
+  { name:'矿工卡', desc:'证据表填3行', xp:30, type:'矿工' },
+  { name:'矿工卡', desc:'证据表填3行', xp:30, type:'矿工' },
+  { name:'定位卡', desc:'写1句“该标志物到了哪一级、缺什么”', xp:20, type:'定位' },
+  { name:'定位卡', desc:'写1句转化定位', xp:20, type:'定位' },
+  { name:'定位卡', desc:'写1句转化定位', xp:20, type:'定位' },
+  { name:'检索卡', desc:'记录1个数据库检索式+命中数', xp:20, type:'检索' },
+  { name:'检索卡', desc:'补1条检索记录', xp:20, type:'检索' },
+  { name:'精读卡', desc:'精读1篇关键文献，记3条笔记', xp:40, type:'精读' },
+  { name:'精读卡', desc:'精读1篇关键文献，记3条笔记', xp:40, type:'精读' },
+  { name:'方法卡', desc:'写Methods检索段落100—150词', xp:50, type:'方法' },
+  { name:'方法卡', desc:'补Methods纳入排除标准', xp:50, type:'方法' },
+  { name:'审稿卡', desc:'给自己的草稿提1条最狠审稿意见', xp:30, type:'审稿' },
+  { name:'审稿卡', desc:'处理1条模拟审稿意见', xp:30, type:'审稿' },
+  { name:'复盘卡', desc:'更新面板+写5行周复盘', xp:50, type:'复盘' },
+  { name:'复活卡', desc:'断签后只填1行证据表', xp:20, type:'复活' },
+  { name:'双倍卡', desc:'下次任务 XP×2', xp:0, type:'双倍' },
+  { name:'跳过卡', desc:'今天只签到，不做事', xp:0, type:'跳过' },
+  { name:'瓶颈卡', desc:'写1个瓶颈+1条推进路径', xp:50, type:'瓶颈' },
+  { name:'组队卡', desc:'找同伴互读一节，提3条意见', xp:100, type:'组队' },
+  { name:'写作卡', desc:'写一节初稿 400—600 词', xp:150, type:'写作' },
+  { name:'写作卡', desc:'写一节初稿 400—600 词', xp:150, type:'写作' }
+];
+
+const LEVELS = [
+  { name:'检索森林', desc:'完成1次检索卡', check: s => s.history.some(h => h.type === '检索') },
+  { name:'证据矿洞', desc:'证据卡 ≥ 20', check: s => s.evidence >= 20 },
+  { name:'精读塔', desc:'精读卡≥3 且 定位卡≥10', check: s => s.history.filter(h => h.type === '精读').length >= 3 && s.locate >= 10 },
+  { name:'Methods工坊', desc:'完成2次方法卡', check: s => s.history.filter(h => h.type === '方法').length >= 2 },
+  { name:'主体城', desc:'完成3次写作卡', check: s => s.history.filter(h => h.type === '写作').length >= 3 },
+  { name:'瓶颈峡谷', desc:'完成5次瓶颈卡', check: s => s.history.filter(h => h.type === '瓶颈').length >= 5 },
+  { name:'脊柱殿', desc:'完成5次写作卡', check: s => s.history.filter(h => h.type === '写作').length >= 5 },
+  { name:'投稿门', desc:'点击“我已投出（通关）”', check: s => s.submitted === true }
+];
+
+function defaultState() {
+  return {
+    xp: 0,
+    evidence: 0,
+    locate: 0,
+    revive: 2,
+    streak: 0,
+    lastDone: null,
+    doubleNext: false,
+    stamps: {},
+    history: [],
+    currentCard: null,
+    submitted: false
+  };
+}
+
+let state = load();
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return defaultState();
+    return Object.assign(defaultState(), JSON.parse(raw));
+  } catch (e) {
+    return defaultState();
+  }
+}
+
+function save() {
+  localStorage.setItem(KEY, JSON.stringify(state));
+}
+
+function fmt(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function today() {
+  return fmt(new Date());
+}
+
+function yesterday() {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return fmt(d);
+}
+
+function render() {
+  document.getElementById('stats').innerHTML = `
+    <div class="stat"><b>${state.xp}</b><span>XP</span></div>
+    <div class="stat"><b>${state.evidence}</b><span>证据卡</span></div>
+    <div class="stat"><b>${state.locate}</b><span>定位卡</span></div>
+    <div class="stat"><b>${state.revive}</b><span>复活卡</span></div>
+    <div class="stat"><b>${state.streak}</b><span>连续天数</span></div>
+    <div class="stat"><b>${state.doubleNext ? '×2' : '—'}</b><span>双倍状态</span></div>
+  `;
+
+  const cardDisplay = document.getElementById('cardDisplay');
+  if (state.currentCard) {
+    cardDisplay.innerHTML = `
+      <div class="name">${state.currentCard.name}</div>
+      <div class="desc">${state.currentCard.desc} · +${state.currentCard.xp} XP</div>
+    `;
+  } else {
+    cardDisplay.innerHTML = '点击抽卡，开始今日任务';
+  }
+
+  document.getElementById('doneBtn').disabled = !state.currentCard;
+
+  document.getElementById('levels').innerHTML = LEVELS.map((lv, i) => {
+    const done = lv.check(state);
+    return `
+      <div class="level">
+        <span>第${i + 1}关 · ${lv.name} <small style="color:#94a3b8">（${lv.desc}）</small></span>
+        <span class="${done ? 'done' : ''}">${done ? '✅ 已通关' : '🔒 未通关'}</span>
+      </div>
+    `;
+  }).join('');
+
+  const cal = [];
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    const key = fmt(d);
+    const label = `${d.getMonth() + 1}/${d.getDate()}`;
+    const done = !!state.stamps[key];
+    cal.push(`<div class="day ${done ? 'done' : ''}">${label}<br>${done ? '✅' : '·'}</div>`);
+  }
+  document.getElementById('calendar').innerHTML = cal.join('');
+
+  const history = state.history.slice(0, 10);
+  document.getElementById('history').innerHTML = history.length
+    ? history.map(h => `
+        <div class="history-item">
+          <span>${h.date} · ${h.name} · ${h.desc}</span>
+          <b>+${h.xp} XP</b>
+        </div>
+      `).join('')
+    : '<div class="hint">还没有记录，抽第一张卡开始。</div>';
+}
+
+function drawCard() {
+  if (state.currentCard) {
+    alert('今日已有任务卡，完成后才能再抽。');
+    return;
+  }
+  state.currentCard = CARDS[Math.floor(Math.random() * CARDS.length)];
+  save();
+  render();
+}
+
+function completeCard() {
+  if (!state.currentCard) return;
+  const c = state.currentCard;
+  let gained = c.xp;
+
+  if (c.type === '双倍') {
+    state.doubleNext = true;
+    gained = 0;
+  } else if (c.type !== '跳过' && state.doubleNext) {
+    gained = gained * 2;
+    state.doubleNext = false;
+  }
+
+  if (c.type === '矿工') state.evidence += 3;
+  if (c.type === '定位' || c.type === '精读' || c.type === '瓶颈') state.locate += 1;
+
+  state.xp += gained;
+
+  const d = today();
+  if (state.lastDone !== d) {
+    if (state.lastDone === yesterday()) state.streak += 1;
+    else state.streak = 1;
+    state.lastDone = d;
+  }
+  state.stamps[d] = true;
+
+  state.history.unshift({
+    date: d,
+    name: c.name,
+    desc: c.desc,
+    xp: gained,
+    type: c.type
+  });
+  if (state.history.length > 100) state.history.pop();
+
+  state.currentCard = null;
+  save();
+  render();
+
+  if (c.type === '双倍') alert('双倍卡已生效：下次任务 XP×2。');
+  else if (c.type === '跳过') alert('已签到。今天休息，明天再来。');
+  else alert(`完成：${c.name}\n获得 +${gained} XP`);
+}
+
+function exportData() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `转化阶梯远征_存档_${today()}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function importData(file) {
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const data = JSON.parse(e.target.result);
+      state = Object.assign(defaultState(), data);
+      save();
+      render();
+      alert('存档导入成功。');
+    } catch (err) {
+      alert('导入失败：文件不是有效 JSON。');
+    }
+  };
+  reader.readAsText(file);
+}
+
+document.getElementById('drawBtn').addEventListener('click', drawCard);
+document.getElementById('doneBtn').addEventListener('click', completeCard);
+document.getElementById('exportBtn').addEventListener('click', exportData);
+document.getElementById('importBtn').addEventListener('click', () => document.getElementById('fileInput').click());
+document.getElementById('fileInput').addEventListener('change', e => {
+  if (e.target.files[0]) importData(e.target.files[0]);
+  e.target.value = '';
+});
+document.getElementById('finishBtn').addEventListener('click', () => {
+  if (confirm('确认已经投出稿件？这会点亮第8关。')) {
+    state.submitted = true;
+    save();
+    render();
+    alert('投稿门已通关。接下来只等审稿，不把结果当考核。');
+  }
+});
+document.getElementById('resetBtn').addEventListener('click', () => {
+  if (confirm('确认重置全部进度？此操作不可恢复。')) {
+    state = defaultState();
+    save();
+    render();
+  }
+});
+
+render();
+</script>
+</body>
+</html>
